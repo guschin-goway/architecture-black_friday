@@ -1,0 +1,148 @@
+name: sharding-repl-cache
+services:
+  #Приложение
+  pymongo_api:
+    container_name: pymongo_api
+    build:
+      context: api_app
+      dockerfile: Dockerfile
+    depends_on:
+      - mongos_router
+      - redis
+    ports:
+      - "8080:8080"
+    environment:
+      MONGODB_URL: "mongodb://mongos_router:27020"
+      MONGODB_DATABASE_NAME: "somedb"
+
+  configSrv:
+    image: mongo:latest # docker образ
+    container_name: configSrv
+    restart: always
+    ports:
+      - "27017:27017"
+    volumes:
+      - config-data:/data/db
+      - ./scripts/config-rs-init.sh:/docker-entrypoint-initdb.d/config-rs-init.sh
+    entrypoint: >
+      bash -c "
+      chmod +x /docker-entrypoint-initdb.d/config-rs-init.sh;
+      mongod --configsvr --replSet config_server --bind_ip_all --port 27017 &
+      /docker-entrypoint-initdb.d/config-rs-init.sh;
+      wait
+      "
+    healthcheck:
+      test: [ "CMD", "mongo", "--eval", "db.adminCommand('ping')" ]
+      interval: 5s
+      start_period: 10s
+
+  shard1_primary:
+    image: mongo:latest
+    container_name: shard1_primary
+    restart: always
+    ports:
+      - "27018:27018"
+    volumes:
+      - shard1-data-primary:/data/db
+      - ./scripts/shard1-init.sh:/docker-entrypoint-initdb.d/shard1-init.sh
+    entrypoint: >
+      bash -c "
+      chmod +x /docker-entrypoint-initdb.d/shard1-init.sh;
+      mongod --shardsvr --replSet shard1 --bind_ip_all --port 27018 &
+      /docker-entrypoint-initdb.d/shard1-init.sh;
+      wait
+      "
+
+  shard1_secondary1:
+    image: mongo:latest
+    container_name: shard1_secondary1
+    restart: always
+    ports:
+      - "27021:27018"
+    volumes:
+      - shard1-data-secondary1:/data/db
+    command: mongod --shardsvr --replSet shard1 --bind_ip_all --port 27018
+
+  shard1_secondary2:
+    image: mongo:latest
+    container_name: shard1_secondary2
+    restart: always
+    ports:
+      - "27022:27018"
+    volumes:
+      - shard1-data-secondary2:/data/db
+    command: mongod --shardsvr --replSet shard1 --bind_ip_all --port 27018
+
+  shard2_primary:
+    image: mongo:latest
+    container_name: shard2_primary
+    restart: always
+    ports:
+      - "27019:27019"
+    volumes:
+      - shard2-data-primary:/data/db
+      - ./scripts/shard2-init.sh:/docker-entrypoint-initdb.d/shard2-init.sh
+    entrypoint: >
+      bash -c "
+      chmod +x /docker-entrypoint-initdb.d/shard2-init.sh;
+      mongod --shardsvr --replSet shard2 --bind_ip_all --port 27019 &
+      /docker-entrypoint-initdb.d/shard2-init.sh;
+      wait
+      "
+
+  shard2_secondary1:
+    image: mongo:latest
+    container_name: shard2_secondary1
+    restart: always
+    ports:
+      - "27023:27019"
+    volumes:
+      - shard2-data-secondary1:/data/db
+    command: mongod --shardsvr --replSet shard2 --bind_ip_all --port 27019
+
+  shard2_secondary2:
+    image: mongo:latest
+    container_name: shard2_secondary2
+    restart: always
+    ports:
+      - "27024:27019"
+    volumes:
+      - shard2-data-secondary2:/data/db
+    command: mongod --shardsvr --replSet shard2 --bind_ip_all --port 27019
+
+  mongos_router:
+    image: mongo:latest
+    container_name: mongos_router
+    restart: always
+    depends_on:
+      - configSrv
+      - shard1_primary
+      - shard2_primary
+    ports:
+      - "27020:27020"
+    volumes:
+      - ./scripts/mongo-init.sh:/docker-entrypoint-initdb.d/mongo-init.sh
+    entrypoint: >
+      bash -c "
+      mongos --configdb config_server/configSrv:27017 --bind_ip_all --port 27020 &
+      /docker-entrypoint-initdb.d/mongo-init.sh;
+      wait
+      "
+    healthcheck:
+      test: [ "CMD", "mongo", "--eval", "db.adminCommand('ping')" ]
+      interval: 5s
+      start_period: 10s
+
+networks:
+  app-network:
+    driver: bridge
+
+volumes:
+  config-data:
+  shard1-data-primary:
+  shard1-data-secondary1:
+  shard1-data-secondary2:
+  shard2-data-primary:
+  shard2-data-secondary1:
+  shard2-data-secondary2:
+
